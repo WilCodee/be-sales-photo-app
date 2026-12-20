@@ -1,0 +1,427 @@
+openapi: 3.1.0
+info:
+  title: Sales Photo API
+  version: 1.0.0
+  description: >
+    Single-user HTTP API for a shop owner who photographs a handwritten daily sales page.
+    A photo is read into sales lines; nothing is saved until the owner confirms the lines for a
+    date. Photos are never stored. Totals are always derived from saved lines.
+
+    The front end repository consumes this document as its contract. Any shape change must land
+    in both repositories together. See README.md in this folder.
+servers:
+  - url: https://{api-host}
+    variables:
+      api-host:
+        default: api.example.com
+paths:
+  /sales/extractions:
+    post:
+      operationId: extractSales
+      summary: Read sales lines from a photo
+      description: >
+        Accepts one JPEG photo of a single notebook page and returns the sales lines found.
+        The photo is processed in memory and discarded when the request ends. This operation has
+        no side effects: no lines are saved and no photo is retained. An empty `rows` array means
+        the page contained no readable sales lines.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [photo]
+              properties:
+                photo:
+                  type: string
+                  format: binary
+                  description: JPEG, up to 4 MB.
+      responses:
+        '200':
+          description: Reading finished. `rows` may be empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtractionResult'
+              examples:
+                lines:
+                  value:
+                    extractionId: 6f1c2a9e-3f7b-4d2e-9a10-8b5c7d1e2f34
+                    rows:
+                      - itemName: Chocolate
+                        category: golocinas
+                        quantity: 2
+                        unitPrice: 1.5
+                        uncertain: false
+                      - itemName: Cuaderno
+                        category: libros/papelería
+                        quantity: 1
+                        unitPrice: 3
+                        uncertain: true
+                empty:
+                  value:
+                    extractionId: 0b7d4c11-9a2e-4f6c-8d33-1c5e7a9b0d21
+                    rows: []
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnreadablePhoto'
+        '502':
+          $ref: '#/components/responses/AiInvalidResponse'
+        '503':
+          $ref: '#/components/responses/AiUnavailable'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /sales/submissions:
+    post:
+      operationId: submitSales
+      summary: Save confirmed sales lines for a date
+      description: >
+        Saves the lines the owner confirmed, in one atomic operation: either every line is stored
+        or none is. `submissionId` is an idempotency key. Repeating a request with the same
+        identifier and the same rows stores nothing new and returns the same result with status
+        200. Reusing an identifier with different rows returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Submission'
+            examples:
+              confirmed:
+                value:
+                  submissionId: 3d9f8a2c-1b4e-4c7d-9e0f-2a6b8c0d1e3f
+                  date: '2026-12-19'
+                  rows:
+                    - itemName: Chocolate
+                      category: golocinas
+                      quantity: 2
+                      unitPrice: 1.5
+                    - itemName: Cuaderno
+                      category: libros/papelería
+                      quantity: 1
+                      unitPrice: 3
+      responses:
+        '201':
+          description: Lines saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResult'
+              examples:
+                saved:
+                  value:
+                    submissionId: 3d9f8a2c-1b4e-4c7d-9e0f-2a6b8c0d1e3f
+                    date: '2026-12-19'
+                    total: 6
+                    rowCount: 2
+        '200':
+          description: Replay of an already-saved confirmation. Same result, no new rows.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResult'
+        '409':
+          $ref: '#/components/responses/SubmissionConflict'
+        '422':
+          $ref: '#/components/responses/InvalidSubmission'
+        '503':
+          $ref: '#/components/responses/DatabaseUnavailable'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /sales/daily-summary:
+    get:
+      operationId: getDailySummary
+      summary: Total sold for a date
+      description: >
+        Returns the total and the number of saved lines for a date, across every confirmation for
+        that date. The total is calculated from saved lines and is never stored.
+      parameters:
+        - name: date
+          in: query
+          required: true
+          description: Calendar date in the shop's local timezone.
+          schema:
+            type: string
+            format: date
+          example: '2026-12-19'
+      responses:
+        '200':
+          description: Summary for the date. `rowCount` is 0 when nothing was saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailySummary'
+              examples:
+                with-sales:
+                  value:
+                    date: '2026-12-19'
+                    total: 6
+                    rowCount: 2
+                empty:
+                  value:
+                    date: '2026-12-18'
+                    total: 0
+                    rowCount: 0
+        '400':
+          $ref: '#/components/responses/InvalidDate'
+        '503':
+          $ref: '#/components/responses/DatabaseUnavailable'
+        '500':
+          $ref: '#/components/responses/ServerError'
+components:
+  securitySchemes: {}
+  schemas:
+    Category:
+      type: string
+      enum:
+        - golocinas
+        - ropa
+        - libros/papelería
+        - belleza
+        - regalos
+        - otros
+    CategoryOrBlank:
+      description: >
+        One of the six categories, or an empty string. A blank category is stored as `otros`.
+      oneOf:
+        - $ref: '#/components/schemas/Category'
+        - const: ''
+    ExtractedRow:
+      type: object
+      required: [itemName, category, quantity, unitPrice, uncertain]
+      properties:
+        itemName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        category:
+          $ref: '#/components/schemas/Category'
+        quantity:
+          type: integer
+          minimum: 1
+        unitPrice:
+          type: number
+          minimum: 0
+          multipleOf: 0.01
+        uncertain:
+          type: boolean
+          description: True when the reading was unsure about this line.
+    ExtractionResult:
+      type: object
+      required: [extractionId, rows]
+      properties:
+        extractionId:
+          type: string
+          minLength: 1
+          description: Identifies this reading attempt. It does not imply anything was saved.
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExtractedRow'
+    SubmissionRow:
+      type: object
+      required: [itemName, category, quantity, unitPrice]
+      properties:
+        itemName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        category:
+          $ref: '#/components/schemas/CategoryOrBlank'
+        quantity:
+          type: integer
+          minimum: 1
+        unitPrice:
+          type: number
+          minimum: 0
+          multipleOf: 0.01
+    Submission:
+      type: object
+      required: [submissionId, date, rows]
+      properties:
+        submissionId:
+          type: string
+          format: uuid
+          description: Idempotency key, stable across retries of the same send.
+        date:
+          type: string
+          format: date
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/SubmissionRow'
+    SubmissionResult:
+      type: object
+      required: [submissionId, date, total, rowCount]
+      properties:
+        submissionId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+        total:
+          type: number
+          minimum: 0
+        rowCount:
+          type: integer
+          minimum: 1
+    DailySummary:
+      type: object
+      required: [date, total, rowCount]
+      properties:
+        date:
+          type: string
+          format: date
+        total:
+          type: number
+          minimum: 0
+        rowCount:
+          type: integer
+          minimum: 0
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - invalid_request
+                - invalid_date
+                - invalid_submission
+                - unreadable_photo
+                - unsupported_media_type
+                - payload_too_large
+                - submission_conflict
+                - ai_unavailable
+                - ai_invalid_response
+                - database_unavailable
+                - not_found
+                - server_error
+            message:
+              type: string
+              description: Safe, human-readable message. The front end shows its own copy.
+          examples:
+            - error:
+                code: unreadable_photo
+                message: The photo could not be read as a sales page.
+  responses:
+    InvalidDate:
+      description: The date is missing or malformed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: invalid_date
+              message: 'Use a real calendar date in YYYY-MM-DD format.'
+    InvalidSubmission:
+      description: The submission is invalid. Nothing was saved.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: invalid_submission
+              message: 'Row 2: quantity must be a whole number of 1 or more.'
+    SubmissionConflict:
+      description: The submission identifier was already used with different rows.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: submission_conflict
+              message: 'This confirmation was already saved with different lines.'
+    UnreadablePhoto:
+      description: The photo cannot be read as a sales page.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: unreadable_photo
+              message: 'The photo could not be read as a sales page.'
+    UnsupportedMediaType:
+      description: The uploaded file is not a JPEG image.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: unsupported_media_type
+              message: 'Send the photo as a JPEG image.'
+    PayloadTooLarge:
+      description: The photo exceeds the 4 MB limit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: payload_too_large
+              message: 'The photo is larger than 4 MB. Try a smaller photo.'
+    AiUnavailable:
+      description: The reading service did not answer after retries.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Suggested wait in seconds.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: ai_unavailable
+              message: 'The reading service is unavailable. Try again in a moment.'
+    AiInvalidResponse:
+      description: The reading service returned output that failed validation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: ai_invalid_response
+              message: 'The photo could not be read. Try a clearer photo.'
+    DatabaseUnavailable:
+      description: The database did not answer in time, including a cold start.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Suggested wait in seconds.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: database_unavailable
+              message: 'The sales service is waking up. Try again in a moment.'
+    ServerError:
+      description: An unexpected server error. No internal details are returned.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: server_error
+              message: 'Something went wrong. Try again in a moment.'
