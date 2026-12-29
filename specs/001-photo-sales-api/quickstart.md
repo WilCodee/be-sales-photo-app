@@ -16,7 +16,8 @@ implementation code.
 
 ## Environment
 
-Create `.env.local` (never committed). All values are server-side only.
+Create `.env.local` (never committed). The `pnpm dev` script loads this file automatically.
+All values are server-side only.
 
 | Variable | Required | Default | Purpose |
 |----------|----------|---------|---------|

@@ -1,0 +1,33 @@
+{
+  "name": "be-sales-photo-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Back end API for the sales photo app: reads a photo of a handwritten sales page, saves confirmed lines, and reports daily totals.",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "dev": "node --env-file=.env.local --experimental-strip-types --watch src/dev.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate"
+  },
+  "dependencies": {
+    "@google/genai": "^1.4.0",
+    "@neondatabase/serverless": "^0.10.4",
+    "drizzle-orm": "^0.41.0",
+    "hono": "^4.7.4",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@hono/node-server": "^1.13.0",
+    "@types/node": "^22.13.0",
+    "drizzle-kit": "^0.30.4",
+    "typescript": "~5.8.0",
+    "vitest": "^3.1.0",
+    "yaml": "^2.7.0"
+  }
+}
